@@ -1,21 +1,29 @@
 ---
 name: muse-replica-video-workflow
-description: muse复刻视频工作流：融合 rea-video 拆解、Meta Muse Video 2 原生 @Video1/@Image1 原地重绘与跨镜连续性/并排抽帧验货的一体化参考视频 1:1 动作复刻工作流。当用户要求在 Muse 上复刻参考视频、做同款换主体/换装/换背景、锁定对应时间点动作、使用 @Video1 编辑重绘、做 0.5 秒并排抽帧验收或定向返工时使用。
+description: muse复刻视频全链路工作流：扔给 Muse 视频链接（抖音/B站/TikTok/小红书/YouTube），即可无水印下载、ffprobe 验片、rea-video 拆解、Muse Video 2 原生 @Video1/@Image1 原地重绘并完成 0.5 秒并排抽帧验货与定向返工。当用户扔来参考视频链接/口令或本地视频，要求在 Muse 上复刻、做同款换主体/换装/换背景、锁定对应时间点动作、使用 @Video1 编辑重绘、并排抽帧验收或定向返工时使用。
 ---
 
-# muse复刻视频工作流
+# muse复刻视频全链路工作流
 
-把一条参考视频做成**动作与对应时间点高度一致**的 Muse 原生复刻成片。核心路径是：**先拆解测数 → 标准化纯 ASCII 参考视频 → `@Video1` + `@Image1` 原地重绘 → 0.5 秒并排抽帧与音频能量包络验货 → 局部定向返工**。
+> **扔给 Muse 视频链接，直接出复刻视频。**  
+> 端到端闭环：**链接无水印拉片 + `ffprobe` 必验 → `rea-video` 拆解测数 → 标准化纯 ASCII 参考视频 → `@Video1` + `@Image1` 原地重绘 → 0.5 秒并排抽帧与音频能量包络验货 → 局部定向返工**。
 
-## Stage 0 — 入口与边界核验
+## Stage 0 — 链接拉片（必验）、入口与规格核验
 
-1. **确认 Muse 入口能力**（参考 [muse2-v2v-spec.md](references/muse2-v2v-spec.md)）：
+1. **若用户给的是视频链接或分享口令（未给本地文件），先无水印拉片并必验**（详见 [references/video-download.md](references/video-download.md)）：
+   ```bash
+   python scripts/fetch_ref_video.py "<链接或整段分享口令>" -o ~/workspace/video-replica/<YYYYMMDD-slug>
+   ```
+   - **抖音 / B站 / TikTok / 小红书**：通过 `gdSHAY/douyin-wm-downloader`（按需启动 `bash ~/workspace/start-douyin-wm-downloader.sh`，不常驻）调 `POST http://127.0.0.1:8787/api/parse`；从 `data.qualities` 选最高档直链（无档位时用 `data.video_urls[0]`）直接 `curl -L` 存为 `ref.mp4`。**禁止使用 `/api/download` 代理下载**（Muse 环境会报 `502 SSL` 错误）。
+   - **YouTube**：使用 `~/.local/bin/yt-dlp --no-check-certificate`（规避代理证书校验），先 `-F` 查规格再 `--no-playlist -f "bv*+ba/b" --merge-output-format mp4` 下载合并为 `ref.mp4`。
+   - **下完必验，不验不开工**：必须跑 `ffprobe -v error -select_streams v:0 -show_entries stream=width,height,r_frame_rate,bit_rate -of default=noprint_wrappers=1 ref.mp4` 确认分辨率与流有效后，方可进入 Stage 1。
+2. **确认 Muse 入口能力**（参考 [muse2-v2v-spec.md](references/muse2-v2v-spec.md)）：
    - **主路径（Muse Video 2）**：支持上传参考视频 `@Video1` + 参考图 `@Image1..N`，单条 4–30 整数秒、720p/24fps。
    - **降级路径（旧版仅图生/文生）**：无 `@Video1` 槽位时，改用 [prompt-templates.md](references/prompt-templates.md) 的模板 C（首帧 + 10% 网格坐标 + 绝对机位/流速参数，如实提示时间点存在微漂风险）。
-2. **确认本地依赖**：`ffmpeg` / `ffprobe` 与 Python ≥ 3.10；如已安装 `rea-video`，优先在 Stage 1 调用。
-3. **锁定交付规格**：确认画幅、目标时长、有声/无声、水印方案（默认干净无水印，绝不挪用原片作者水印）。若用户当次明确给出“直接做完、无需中途确认”的全权授权，按原片实测规格自动锁定并推进到底，仅在交付时一次说明规格与偏差。
+3. **确认本地依赖**：`ffmpeg` / `ffprobe`、`curl`、Python ≥ 3.10；如已安装 `rea-video`，优先在 Stage 1 调用。
+4. **锁定交付规格**：确认画幅、目标时长、有声/无声、水印方案（默认干净无水印，绝不挪用原片作者水印）。若用户当次明确给出“直接做完、无需中途确认”的全权授权，按原片实测规格自动锁定并推进到底，仅在交付时一次说明规格与偏差。
 
-**完成标准**：已明确入口模式（Muse Video 2 / 降级 I2V）、交付规格与依赖可用状态。
+**完成标准**：`ref.mp4` 已落盘且通过 `ffprobe` 校验；已明确入口模式（Muse Video 2 / 降级 I2V）、交付规格与依赖可用状态。
 
 ## Stage 1 — 拆解与标准化预处理
 
@@ -85,8 +93,10 @@ description: muse复刻视频工作流：融合 rea-video 拆解、Meta Muse Vid
 
 ## 参考索引
 
+- [references/video-download.md](references/video-download.md) — 抖音 / B站 / TikTok / 小红书（直链规避 502 SSL）与 YouTube（`yt-dlp --no-check-certificate`）拉片与 `ffprobe` 必验 SOP
 - [references/muse2-v2v-spec.md](references/muse2-v2v-spec.md) — Muse Video 2 规格表、4 种参考模式、ASCII/时长硬规与能力边界
 - [references/prompt-templates.md](references/prompt-templates.md) — 模板 A/B/C/D（原地重绘、分段续写、降级 I2V、定向返工）
 - [references/continuity-and-qa.md](references/continuity-and-qa.md) — 连续性表、提示词存档格式、稳定窗口与五项验货细则
+- [scripts/fetch_ref_video.py](scripts/fetch_ref_video.py) — 全平台链接无水印拉片（直链/`yt-dlp`）与 `ffprobe` 必验脚本
 - [scripts/prep_muse_ref.py](scripts/prep_muse_ref.py) — 参考视频探测、智能切段、标准化转码、网格图与联系表导出
 - [scripts/verify_replica.py](scripts/verify_replica.py) — `ffprobe` 对比、`0.5s` 并排拼图、首中尾三帧、RMS 能量包络与平台上传版打包
